@@ -413,7 +413,7 @@ char *isde_desktop_build_exec(const IsdeDesktopEntry *e,
 
 static long startup_seq;
 
-static char *generate_startup_id(void)
+static char *generate_startup_id(IswTime timestamp)
 {
     char hostname[64];
     if (gethostname(hostname, sizeof(hostname)) != 0) {
@@ -429,7 +429,7 @@ static char *generate_startup_id(void)
     snprintf(buf, sizeof(buf), "%s+%d-%ld-%ld_TIME%lu",
              hostname, (int)getpid(), seq,
              (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000,
-             (unsigned long)time(NULL));
+             (unsigned long)timestamp);
     return strdup(buf);
 }
 
@@ -497,7 +497,7 @@ static char *quote_value(const char *val)
 }
 
 static void send_startup_new(IswDisplay dpy, const char *id,
-                             const IsdeDesktopEntry *e)
+                             const IsdeDesktopEntry *e, IswTime timestamp)
 {
     char *qname = quote_value(e->name);
     char *qbin = quote_value(e->exec);
@@ -514,7 +514,7 @@ static void send_startup_new(IswDisplay dpy, const char *id,
         pos += snprintf(msg + pos, sizeof(msg) - pos, " WMCLASS=%s", qwmclass);
     }
     pos += snprintf(msg + pos, sizeof(msg) - pos, " TIMESTAMP=%lu",
-                    (unsigned long)time(NULL));
+                    (unsigned long)timestamp);
 
     free(qname);
     free(qbin);
@@ -619,8 +619,9 @@ pid_t isde_desktop_launch_notify(const IsdeDesktopEntry *e,
 
     char *startup_id = NULL;
     if (dpy && e->startup_notify) {
-        startup_id = generate_startup_id();
-        send_startup_new(dpy, startup_id, e);
+        IswTime timestamp = IswLastTimestampProcessed(dpy);
+        startup_id = generate_startup_id(timestamp);
+        send_startup_new(dpy, startup_id, e, timestamp);
     }
 
     pid_t pid;
