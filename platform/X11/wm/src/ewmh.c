@@ -364,7 +364,7 @@ void wm_ewmh_setup(Wm *wm)
                       -1, -1, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
                       wm->screen->root_visual, 0, NULL);
 
-    xcb_ewmh_set_supporting_wm_check(ewmh, wm->screen_num, check_win);
+    xcb_ewmh_set_supporting_wm_check(ewmh, wm->root, check_win);
     xcb_ewmh_set_supporting_wm_check(ewmh, check_win, check_win);
     xcb_ewmh_set_wm_name(ewmh, check_win, 7, "isde-wm");
 
