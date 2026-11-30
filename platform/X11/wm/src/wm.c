@@ -2231,8 +2231,10 @@ static void on_map_request(Wm *wm, xcb_map_request_event_t *ev)
             }
             dominated_focus = 1;
             wm_remove_startup_seq(wm, matched_seq);
-        } else {
-            if (wm->focused && c->user_time != 0 && wm->last_user_time != 0 &&
+        } else if (wm->focused && wm_client_parent(wm, c) &&
+                   wm_client_top_ancestor(wm, c) !=
+                       wm_client_top_ancestor(wm, wm->focused)) {
+            if (c->user_time != 0 && wm->last_user_time != 0 &&
                 (int32_t)(c->user_time - wm->last_user_time) < 0) {
                 dominated_focus = 0;
             }
@@ -2292,6 +2294,42 @@ static void on_grip_press(Wm *wm, xcb_button_press_event_t *ev)
     xcb_flush(wm->conn);
 }
 
+/* Activation asked for by a client (_NET_ACTIVE_WINDOW or a raise request) */
+static int wm_activate_request(Wm *wm, WmClient *c, uint32_t source,
+                               xcb_timestamp_t req_time)
+{
+    /* Applications may activate top-levels; a transient outside the
+     * focused family must carry a timestamp newer than the user's
+     * last interaction. */
+    if (source != 2 && wm->focused && wm->focused != c &&
+        wm_client_parent(wm, c) &&
+        wm_client_top_ancestor(wm, c) !=
+            wm_client_top_ancestor(wm, wm->focused)) {
+        if (req_time == 0 || (wm->last_user_time != 0 &&
+            (int32_t)(req_time - wm->last_user_time) < 0)) {
+            /* Refused activation: flag it instead of stealing focus */
+            c->demands_attention = 1;
+            wm_update_net_wm_state(wm, c);
+            xcb_flush(wm->conn);
+            return 1;
+        }
+    }
+
+    if (c->desktop != wm->current_desktop && c->desktop != 0xFFFFFFFF) {
+        wm_desktops_switch(wm, c->desktop);
+    }
+
+    if (c->minimized) {
+        wm_restore_client(wm, c);
+    } else {
+        xcb_map_window(wm->conn, c->frame);
+        xcb_map_window(wm->conn, c->client);
+        c->mapped = 1;
+    }
+    wm_focus_client(wm, c, req_time ? req_time : XCB_CURRENT_TIME);
+    return 1;
+}
+
 static void on_configure_request(Wm *wm, xcb_configure_request_event_t *ev)
 {
     WmClient *c = wm_find_client_by_window(wm, ev->window);
@@ -2322,6 +2360,28 @@ static void on_configure_request(Wm *wm, xcb_configure_request_event_t *ev)
         }
 
         frame_configure(wm, c);
+
+        /* Restack requests apply to the frame; a plain raise is treated
+         * as an activation request from the application. */
+        if (ev->value_mask & XCB_CONFIG_WINDOW_STACK_MODE) {
+            if (ev->stack_mode == XCB_STACK_MODE_ABOVE &&
+                !(ev->value_mask & XCB_CONFIG_WINDOW_SIBLING)) {
+                wm_activate_request(wm, c, 1, XCB_CURRENT_TIME);
+            } else if (c->frame) {
+                uint32_t vals[2];
+                int i = 0;
+                uint16_t mask = XCB_CONFIG_WINDOW_STACK_MODE;
+                if (ev->value_mask & XCB_CONFIG_WINDOW_SIBLING) {
+                    WmClient *sib = wm_find_client_by_window(wm, ev->sibling);
+                    vals[i++] = (sib && sib->frame) ? sib->frame : ev->sibling;
+                    mask |= XCB_CONFIG_WINDOW_SIBLING;
+                }
+                vals[i++] = ev->stack_mode;
+                xcb_configure_window(wm->conn, c->frame, mask, vals);
+                wm_restack_above_below(wm);
+                wm_ewmh_update_client_list_stacking(wm);
+            }
+        }
     } else {
         uint32_t vals[7];
         int i = 0;
@@ -2560,31 +2620,7 @@ static int handle_client_message(Wm *wm, xcb_client_message_event_t *ev)
         xcb_timestamp_t req_time = ev->data.data32[1];
         WmClient *c = wm_find_client_by_window(wm, ev->window);
         if (!c) { return 1; }
-
-        if (source != 2 && wm->focused && wm->focused != c) {
-            if (req_time == 0 || (wm->last_user_time != 0 &&
-                (int32_t)(req_time - wm->last_user_time) < 0)) {
-                /* Refused activation: flag it instead of stealing focus */
-                c->demands_attention = 1;
-                wm_update_net_wm_state(wm, c);
-                xcb_flush(wm->conn);
-                return 1;
-            }
-        }
-
-        if (c->desktop != wm->current_desktop && c->desktop != 0xFFFFFFFF) {
-            wm_desktops_switch(wm, c->desktop);
-        }
-
-        if (c->minimized) {
-            wm_restore_client(wm, c);
-        } else {
-            xcb_map_window(wm->conn, c->frame);
-            xcb_map_window(wm->conn, c->client);
-            c->mapped = 1;
-        }
-        wm_focus_client(wm, c, req_time ? req_time : XCB_CURRENT_TIME);
-        return 1;
+        return wm_activate_request(wm, c, source, req_time);
     } else if (ev->type == ewmh->_NET_CLOSE_WINDOW) {
         WmClient *c = wm_find_client_by_window(wm, ev->window);
         if (c) {
