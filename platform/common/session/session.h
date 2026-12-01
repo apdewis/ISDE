@@ -15,20 +15,6 @@
 #include <time.h>
 #include <dbus/dbus.h>
 
-/* Lid close action */
-typedef enum LidAction {
-    LID_ACTION_SUSPEND,
-    LID_ACTION_HIBERNATE,
-    LID_ACTION_LOCK,
-    LID_ACTION_NOTHING
-} LidAction;
-
-/* Desktop background mode */
-typedef enum BgMode {
-    BG_MODE_SOLID,
-    BG_MODE_IMAGE
-} BgMode;
-
 /* ---------- Child process ---------- */
 typedef struct Child {
     pid_t       pid;
@@ -57,6 +43,7 @@ typedef struct Session {
     char       *wm_command;
     char       *panel_command;
     char       *fm_command;
+    char       *settings_daemon_command;
 
     /* Child process list */
     Child      *children;
@@ -73,23 +60,6 @@ typedef struct Session {
     /* Event loop: self-pipe carrying SIGCHLD notifications into poll() */
     int               sigchld_pipe[2];
 
-    /* Timer deadlines (CLOCK_MONOTONIC, in milliseconds). 0 = disarmed. */
-    long long         check_deadline_ms;   /* periodic appearance check */
-    long long         idle_deadline_ms;    /* idle lock/suspend check */
-
-    /* Power settings (cached from [power] config) */
-    int               idle_suspend_sec;
-    int               screen_off_sec;   /* DPMS/screen-saver timeout to restore */
-    LidAction         lid_action;
-
-    /* Session settings */
-    int               idle_lock_sec;
-
-    /* Desktop background */
-    BgMode            bg_mode;
-    uint32_t          bg_color;       /* 0xRRGGBB */
-    char             *bg_image_path;
-
     /* Confirmation overlay process */
     pid_t             confirm_pid;    /* isde-confirm child, or 0 */
 
@@ -98,21 +68,8 @@ typedef struct Session {
     int               death_pipe[2];
 
     /* D-Bus */
-    IsdeDBus         *dbus;
     DBusConnection   *system_bus;     /* system bus for DM signals */
-    DBusConnection   *session_bus;    /* session bus for ScreenSaver inhibit */
-
-    /* Screensaver inhibit (org.freedesktop.ScreenSaver) */
-    uint32_t          inhibit_cookies[32];
-    char              inhibit_owners[32][64];  /* bus name that holds each cookie */
-    int               inhibit_count;
-    uint32_t          next_cookie;
-
-    /* Flags set from D-Bus callbacks */
-    volatile sig_atomic_t reload_appearance;
-    volatile sig_atomic_t reload_display;
-    volatile sig_atomic_t reload_power;
-    volatile sig_atomic_t reload_background;
+    DBusConnection   *session_bus;    /* session bus for org.isde.Session */
 
     /* Pending confirmation action from ConfirmationRequested signal */
     char              confirm_action[16];
@@ -120,12 +77,6 @@ typedef struct Session {
     int         running;
 } Session;
 
-DBusHandlerResult
-session_bus_filter(DBusConnection *conn, DBusMessage *msg, void *user_data);
-void init_screensaver_service(Session *s);
-DBusHandlerResult
-screensaver_message_handler(DBusConnection *conn, DBusMessage *msg,
-                            void *user_data);
 void dm_dbus_call(const char *method);
 
 /* ---------- session.c ---------- */
@@ -141,6 +92,4 @@ int  autostart_load(Session *s, const char *path);
 void autostart_load_xdg(Session *s);
 void autostart_free(Session *s);
 
-/* forward declarations for functions platform specific code must implement*/
-void update_blanking_inhibit(Session *s);
 #endif /* ISDE_SESSION_H */

@@ -4,6 +4,7 @@
 window_manager = "isde-wm"
 panel = "isde-panel"
 file_manager = "isde-fm"
+settings_daemon = "isde-settingsd"
 terminal = "isde-term"
 lock_timeout = 300
 

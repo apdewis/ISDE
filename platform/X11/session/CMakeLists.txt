@@ -21,7 +21,6 @@ add_executable(isde-session-x11
     ${CMAKE_SOURCE_DIR}/platform/common/session/child.c
     ${CMAKE_SOURCE_DIR}/platform/common/session/dbus.c
     ${CMAKE_SOURCE_DIR}/platform/X11/common/ewmh.c
-    ${CMAKE_SOURCE_DIR}/platform/X11/common/dpms.c
     ${CMAKE_SOURCE_DIR}/platform/X11/common/desktop.c
     ${SESSION_PLATFORM_SRC}
 )
@@ -37,12 +36,8 @@ target_link_libraries(isde-session-x11
     ISDE::XCB_ICCCM
     ISDE::XCB_UTIL
     ISDE::XCB_RANDR
-    ISDE::XCB_XKB
     ISDE::XCB_KEYSYMS
-    ISDE::XCB_DPMS
-    ISDE::XCB_SCREENSAVER
     ISDE::CAIRO
-    ISDE::CAIRO_XCB
     ISDE::FONTCONFIG
     ISDE::DBUS
 )

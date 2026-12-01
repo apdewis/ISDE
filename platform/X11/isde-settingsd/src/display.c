@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 /*
- * isde-displayd — display auto-configuration daemon
+ * display.c — display auto-configuration
  *
  * Three distinct operations:
  *   disable_disconnected() — release CRTCs for physically absent outputs
@@ -17,12 +17,12 @@
  *   D-Bus / SIGHUP    → apply_config (user changed settings)
  *   startup           → apply_config
  */
+#include "settingsd.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <signal.h>
 #include <unistd.h>
-#include <poll.h>
 #include <xcb/xcb.h>
 #include <xcb/randr.h>
 #include <xcb/dpms.h>
@@ -30,23 +30,7 @@
 
 #include "isde-config.h"
 #include "isde-xdg.h"
-#include "dbus.h"
 #include "randr.h"
-
-static volatile sig_atomic_t reload_flag;
-static volatile sig_atomic_t quit_flag;
-static volatile sig_atomic_t dbus_reload_flag;
-
-static void on_sighup(int sig)  { (void)sig; reload_flag = 1; }
-static void on_sigterm(int sig) { (void)sig; quit_flag = 1; }
-
-static void on_settings_changed(const char *section, const char *key,
-                                 void *user_data)
-{
-    (void)key; (void)user_data;
-    if (strcmp(section, "display") == 0 || strcmp(section, "*") == 0)
-        dbus_reload_flag = 1;
-}
 
 static int hash_cmp(const void *a, const void *b)
 {
@@ -62,7 +46,7 @@ static char *build_profile_key(xcb_connection_t *conn, xcb_window_t root)
         xcb_randr_get_screen_resources_current_reply(conn,
             xcb_randr_get_screen_resources_current(conn, root), NULL);
     if (!res) {
-        fprintf(stdout, "isde-displayd: build_profile_key: "
+        fprintf(stdout, "isde-settingsd: build_profile_key: "
                 "get_screen_resources failed\n");
         return NULL;
     }
@@ -72,7 +56,7 @@ static char *build_profile_key(xcb_connection_t *conn, xcb_window_t root)
         xcb_randr_get_screen_resources_current_outputs(res);
     int nouts = xcb_randr_get_screen_resources_current_outputs_length(res);
 
-    fprintf(stdout, "isde-displayd: build_profile_key: %d outputs\n", nouts);
+    fprintf(stdout, "isde-settingsd: build_profile_key: %d outputs\n", nouts);
 
     char **hashes = malloc(nouts * sizeof(char *));
     int nhashes = 0;
@@ -90,7 +74,7 @@ static char *build_profile_key(xcb_connection_t *conn, xcb_window_t root)
         oname[cplen] = '\0';
 
         if (oi->connection != XCB_RANDR_CONNECTION_CONNECTED) {
-            fprintf(stdout, "isde-displayd: build_profile_key: "
+            fprintf(stdout, "isde-settingsd: build_profile_key: "
                     "%s not connected (status %d)\n",
                     oname, oi->connection);
             free(oi);
@@ -98,11 +82,11 @@ static char *build_profile_key(xcb_connection_t *conn, xcb_window_t root)
         }
         char *hash = isde_randr_read_edid_hash(conn, outs[i]);
         if (hash) {
-            fprintf(stdout, "isde-displayd: build_profile_key: "
+            fprintf(stdout, "isde-settingsd: build_profile_key: "
                     "%s edid=%s\n", oname, hash);
             hashes[nhashes++] = hash;
         } else {
-            fprintf(stdout, "isde-displayd: build_profile_key: "
+            fprintf(stdout, "isde-settingsd: build_profile_key: "
                     "%s connected but no EDID\n", oname);
         }
         free(oi);
@@ -110,7 +94,7 @@ static char *build_profile_key(xcb_connection_t *conn, xcb_window_t root)
     free(res);
 
     if (nhashes == 0) {
-        fprintf(stdout, "isde-displayd: build_profile_key: "
+        fprintf(stdout, "isde-settingsd: build_profile_key: "
                 "no EDID hashes, returning NULL\n");
         free(hashes);
         return NULL;
@@ -139,13 +123,13 @@ static char *build_profile_key(xcb_connection_t *conn, xcb_window_t root)
 
 static void disable_disconnected(xcb_connection_t *conn, xcb_window_t root)
 {
-    fprintf(stdout, "isde-displayd: disable_disconnected: enter\n");
+    fprintf(stdout, "isde-settingsd: disable_disconnected: enter\n");
 
     xcb_randr_get_screen_resources_current_reply_t *res =
         xcb_randr_get_screen_resources_current_reply(conn,
             xcb_randr_get_screen_resources_current(conn, root), NULL);
     if (!res) {
-        fprintf(stdout, "isde-displayd: disable_disconnected: "
+        fprintf(stdout, "isde-settingsd: disable_disconnected: "
                 "get_screen_resources failed\n");
         return;
     }
@@ -166,7 +150,7 @@ static void disable_disconnected(xcb_connection_t *conn, xcb_window_t root)
                              namelen);
 
         if (oi->connection == XCB_RANDR_CONNECTION_CONNECTED) {
-            fprintf(stdout, "isde-displayd: disable_disconnected: "
+            fprintf(stdout, "isde-settingsd: disable_disconnected: "
                     "%s still connected (crtc=%u), skipping\n",
                     name, (unsigned)oi->crtc);
             free(name);
@@ -174,7 +158,7 @@ static void disable_disconnected(xcb_connection_t *conn, xcb_window_t root)
             continue;
         }
         if (oi->crtc == XCB_NONE) {
-            fprintf(stdout, "isde-displayd: disable_disconnected: "
+            fprintf(stdout, "isde-settingsd: disable_disconnected: "
                     "%s disconnected, no CRTC assigned\n", name);
             free(name);
             free(oi);
@@ -185,7 +169,7 @@ static void disable_disconnected(xcb_connection_t *conn, xcb_window_t root)
             XCB_CURRENT_TIME, cfg_ts,
             0, 0, XCB_NONE,
             XCB_RANDR_ROTATION_ROTATE_0, 0, NULL);
-        fprintf(stdout, "isde-displayd: released CRTC %u for "
+        fprintf(stdout, "isde-settingsd: released CRTC %u for "
                 "disconnected %s\n", (unsigned)oi->crtc, name);
         free(name);
         free(oi);
@@ -378,7 +362,7 @@ static int apply_desired(xcb_connection_t *conn, xcb_window_t root,
 {
     xcb_randr_crtc_t crtc = acquire_crtc(conn, st, *cfg_ts);
     if (crtc == XCB_NONE) {
-        fprintf(stdout, "isde-displayd: no free CRTC for %s\n", st->name);
+        fprintf(stdout, "isde-settingsd: no free CRTC for %s\n", st->name);
         return 0;
     }
 
@@ -395,7 +379,7 @@ static int apply_desired(xcb_connection_t *conn, xcb_window_t root,
         xcb_randr_set_crtc_config_reply(conn, ck, NULL);
 
     if (!cr || cr->status != XCB_RANDR_SET_CONFIG_SUCCESS) {
-        fprintf(stdout, "isde-displayd: set_crtc_config failed for %s"
+        fprintf(stdout, "isde-settingsd: set_crtc_config failed for %s"
                 " (status %d), retrying\n",
                 st->name, cr ? cr->status : -1);
         free(cr);
@@ -414,7 +398,7 @@ static int apply_desired(xcb_connection_t *conn, xcb_window_t root,
             1, &out_id);
         cr = xcb_randr_set_crtc_config_reply(conn, ck, NULL);
         if (!cr || cr->status != XCB_RANDR_SET_CONFIG_SUCCESS) {
-            fprintf(stdout, "isde-displayd: set_crtc_config retry failed"
+            fprintf(stdout, "isde-settingsd: set_crtc_config retry failed"
                     " for %s (status %d)\n",
                     st->name, cr ? cr->status : -1);
             free(cr);
@@ -422,7 +406,7 @@ static int apply_desired(xcb_connection_t *conn, xcb_window_t root,
         }
     }
 
-    fprintf(stdout, "isde-displayd: enabled %s -> %ux%u+%d+%d"
+    fprintf(stdout, "isde-settingsd: enabled %s -> %ux%u+%d+%d"
             " @ %.0f Hz (crtc %u)\n",
             st->name, des->w, des->h, des->x, des->y, des->refresh,
             (unsigned)crtc);
@@ -433,13 +417,13 @@ static int apply_desired(xcb_connection_t *conn, xcb_window_t root,
 static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
                              xcb_screen_t *scr)
 {
-    fprintf(stdout, "isde-displayd: enable_connected: enter\n");
+    fprintf(stdout, "isde-settingsd: enable_connected: enter\n");
 
     xcb_randr_get_screen_resources_reply_t *res =
         xcb_randr_get_screen_resources_reply(conn,
             xcb_randr_get_screen_resources(conn, root), NULL);
     if (!res) {
-        fprintf(stdout, "isde-displayd: enable_connected: "
+        fprintf(stdout, "isde-settingsd: enable_connected: "
                 "get_screen_resources failed\n");
         return 0;
     }
@@ -452,7 +436,7 @@ static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
         xcb_randr_get_screen_resources_outputs(res);
     int nouts = xcb_randr_get_screen_resources_outputs_length(res);
 
-    fprintf(stdout, "isde-displayd: enable_connected: "
+    fprintf(stdout, "isde-settingsd: enable_connected: "
             "%d outputs, %d modes\n", nouts, nmi);
 
     char *profile_key = build_profile_key(conn, root);
@@ -471,7 +455,7 @@ static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
             outs_tbl = isde_config_table(profile, "outputs");
     }
 
-    fprintf(stdout, "isde-displayd: enable_connected: profile=%s outs_tbl=%s\n",
+    fprintf(stdout, "isde-settingsd: enable_connected: profile=%s outs_tbl=%s\n",
             profile_key ? profile_key : "(null)",
             outs_tbl ? "found" : "none");
 
@@ -491,7 +475,7 @@ static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
     /* ---- Phase A: observe ---- */
     for (int i = 0; i < nouts; i++) {
         output_get_state(conn, outs[i], cfg_ts, &states[i]);
-        fprintf(stdout, "isde-displayd: enable_connected: "
+        fprintf(stdout, "isde-settingsd: enable_connected: "
                 "%s: connected=%d crtc=%u active=%d mode=%u "
                 "%ux%u+%d+%d\n",
                 states[i].name, states[i].connected,
@@ -507,7 +491,7 @@ static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
         plan_output(&states[i], outs_tbl, mode_infos, nmi, &plans[i]);
         const char *act = plans[i].action == PLAN_KEEP ? "keep" :
                           plans[i].action == PLAN_APPLY ? "apply" : "skip";
-        fprintf(stdout, "isde-displayd: enable_connected: %s: plan=%s\n",
+        fprintf(stdout, "isde-settingsd: enable_connected: %s: plan=%s\n",
                 states[i].name, act);
         if (plans[i].action == PLAN_APPLY)
             n_to_apply++;
@@ -607,7 +591,7 @@ static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
             int mm_h = scr->height_in_pixels > 0 ?
                 (fit_h * scr->height_in_millimeters) /
                 scr->height_in_pixels : fit_h;
-            fprintf(stdout, "isde-displayd: enable_connected: shrinking "
+            fprintf(stdout, "isde-settingsd: enable_connected: shrinking "
                     "screen %dx%d -> %dx%d\n",
                     rg->width, rg->height, fit_w, fit_h);
             xcb_randr_set_screen_size(conn, root, fit_w, fit_h, mm_w, mm_h);
@@ -615,7 +599,7 @@ static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
         free(rg);
     }
 
-    fprintf(stdout, "isde-displayd: enable_connected: done, "
+    fprintf(stdout, "isde-settingsd: enable_connected: done, "
             "first_enabled=%s\n",
             first_enabled != XCB_NONE ? "yes" : "none");
 
@@ -641,24 +625,24 @@ static int enable_connected(xcb_connection_t *conn, xcb_window_t root,
 static int apply_config(xcb_connection_t *conn, xcb_window_t root,
                          xcb_screen_t *scr)
 {
-    fprintf(stdout, "isde-displayd: apply_config: enter\n");
+    fprintf(stdout, "isde-settingsd: apply_config: enter\n");
 
     char errbuf[256];
     IsdeConfig *cfg = isde_config_load_xdg("isde.toml", errbuf, sizeof(errbuf));
     if (!cfg) {
-        fprintf(stdout, "isde-displayd: apply_config: "
+        fprintf(stdout, "isde-settingsd: apply_config: "
                 "failed to load isde.toml: %s\n", errbuf);
         return 0;
     }
 
     char *profile_key = build_profile_key(conn, root);
-    fprintf(stdout, "isde-displayd: apply_config: profile_key=%s\n",
+    fprintf(stdout, "isde-settingsd: apply_config: profile_key=%s\n",
             profile_key ? profile_key : "(null)");
 
     IsdeConfigTable *cfg_root = isde_config_root(cfg);
     IsdeConfigTable *disp = isde_config_table(cfg_root, "display");
     if (!disp) {
-        fprintf(stdout, "isde-displayd: apply_config: "
+        fprintf(stdout, "isde-settingsd: apply_config: "
                 "no [display] section in config\n");
         free(profile_key);
         isde_config_free(cfg);
@@ -672,7 +656,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
             isde_config_table(profiles, profile_key) : NULL;
         if (profile)
             outs_tbl = isde_config_table(profile, "outputs");
-        fprintf(stdout, "isde-displayd: apply_config: "
+        fprintf(stdout, "isde-settingsd: apply_config: "
                 "profiles=%s profile=%s outs_tbl=%s\n",
                 profiles ? "found" : "none",
                 profile ? "found" : "none",
@@ -680,7 +664,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
     }
 
     if (!outs_tbl) {
-        fprintf(stdout, "isde-displayd: apply_config: no profile for "
+        fprintf(stdout, "isde-settingsd: apply_config: no profile for "
                 "current monitors%s%s%s, falling back to enable_connected\n",
                 profile_key ? " (" : "",
                 profile_key ? profile_key : "",
@@ -694,7 +678,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
         xcb_randr_get_screen_resources_current_reply(conn,
             xcb_randr_get_screen_resources_current(conn, root), NULL);
     if (!res) {
-        fprintf(stdout, "isde-displayd: apply_config: "
+        fprintf(stdout, "isde-settingsd: apply_config: "
                 "get_screen_resources failed\n");
         free(profile_key);
         isde_config_free(cfg);
@@ -734,7 +718,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
                 XCB_CURRENT_TIME, cfg_ts,
                 0, 0, XCB_NONE,
                 XCB_RANDR_ROTATION_ROTATE_0, 0, NULL);
-            fprintf(stdout, "isde-displayd: disabled %s\n", name);
+            fprintf(stdout, "isde-settingsd: disabled %s\n", name);
             changed = 1;
         }
 
@@ -771,7 +755,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
     /* ---- Phase A: observe ---- */
     for (int i = 0; i < n_randr_outs; i++) {
         output_get_state(conn, randr_outs[i], cfg_ts, &states[i]);
-        fprintf(stdout, "isde-displayd: apply_config: "
+        fprintf(stdout, "isde-settingsd: apply_config: "
                 "%s: connected=%d crtc=%u active=%d mode=%u "
                 "%ux%u+%d+%d\n",
                 states[i].name, states[i].connected,
@@ -787,7 +771,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
         plan_output(&states[i], outs_tbl, mode_infos, nmi, &plans[i]);
         const char *act = plans[i].action == PLAN_KEEP ? "keep" :
                           plans[i].action == PLAN_APPLY ? "apply" : "skip";
-        fprintf(stdout, "isde-displayd: apply_config: %s: plan=%s"
+        fprintf(stdout, "isde-settingsd: apply_config: %s: plan=%s"
                 "%s%s\n",
                 states[i].name, act,
                 plans[i].action == PLAN_APPLY ? " " : "",
@@ -901,7 +885,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
             int mm_h = scr->height_in_pixels > 0 ?
                 (fit_h * scr->height_in_millimeters) /
                 scr->height_in_pixels : fit_h;
-            fprintf(stdout, "isde-displayd: apply_config: shrinking "
+            fprintf(stdout, "isde-settingsd: apply_config: shrinking "
                     "screen %dx%d -> %dx%d\n",
                     rg->width, rg->height, fit_w, fit_h);
             xcb_randr_set_screen_size(conn, root, fit_w, fit_h, mm_w, mm_h);
@@ -909,7 +893,7 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
         free(rg);
     }
 
-    fprintf(stdout, "isde-displayd: apply_config: done, "
+    fprintf(stdout, "isde-settingsd: apply_config: done, "
             "first_enabled=%s\n",
             first_enabled != XCB_NONE ? "yes" : "none");
 
@@ -925,215 +909,175 @@ static int apply_config(xcb_connection_t *conn, xcb_window_t root,
 }
 
 
-/* ---------- main ---------- */
+/* ---------- public API ---------- */
 
-int main(int argc, char *argv[])
+int display_init(Settingsd *sd)
 {
-    (void)argc; (void)argv;
-
-    struct sigaction sa = { .sa_handler = on_sighup };
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGHUP, &sa, NULL);
-    sa.sa_handler = on_sigterm;
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGINT, &sa, NULL);
-
-    setlinebuf(stdout);
-
-    const char *display = getenv("DISPLAY");
-    int screen_num;
-    xcb_connection_t *conn = xcb_connect(display, &screen_num);
-    if (xcb_connection_has_error(conn)) {
-        fprintf(stdout, "isde-displayd: cannot connect to X\n");
-        return 1;
-    }
-
-    xcb_screen_iterator_t sit = xcb_setup_roots_iterator(xcb_get_setup(conn));
-    for (int i = 0; i < screen_num; i++) xcb_screen_next(&sit);
-    xcb_screen_t *scr = sit.data;
-    xcb_window_t root = scr->root;
+    xcb_connection_t *conn = sd->conn;
 
     xcb_randr_query_version_reply_t *ver =
         xcb_randr_query_version_reply(conn,
             xcb_randr_query_version(conn, 1, 5), NULL);
     if (!ver) {
-        fprintf(stdout, "isde-displayd: RandR not available\n");
-        xcb_disconnect(conn);
-        return 1;
+        fprintf(stdout, "isde-settingsd: RandR not available\n");
+        return -1;
     }
     free(ver);
 
     const xcb_query_extension_reply_t *ext =
         xcb_get_extension_data(conn, &xcb_randr_id);
     if (!ext || !ext->present) {
-        fprintf(stdout, "isde-displayd: RandR extension not present\n");
-        xcb_disconnect(conn);
-        return 1;
+        fprintf(stdout, "isde-settingsd: RandR extension not present\n");
+        return -1;
     }
-    uint8_t randr_event_base = ext->first_event;
+    sd->randr_event_base = ext->first_event;
+    sd->randr_ok = 1;
 
-    xcb_randr_select_input(conn, root,
+    xcb_randr_select_input(conn, sd->root,
         XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE |
         XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE);
     xcb_flush(conn);
 
-    IsdeDBus *dbus = isde_dbus_init();
-    if (dbus)
-        isde_dbus_settings_subscribe(dbus, on_settings_changed, NULL);
-    int dbus_fd = dbus ? isde_dbus_get_fd(dbus) : -1;
-
-    struct udev *udev = udev_new();
-    struct udev_monitor *udev_mon = NULL;
-    int udev_fd = -1;
-    if (udev) {
-        udev_mon = udev_monitor_new_from_netlink(udev, "udev");
-        if (udev_mon) {
+    sd->udev = udev_new();
+    if (sd->udev) {
+        sd->udev_mon = udev_monitor_new_from_netlink(sd->udev, "udev");
+        if (sd->udev_mon) {
             udev_monitor_filter_add_match_subsystem_devtype(
-                udev_mon, "drm", NULL);
-            udev_monitor_enable_receiving(udev_mon);
-            udev_fd = udev_monitor_get_fd(udev_mon);
+                sd->udev_mon, "drm", NULL);
+            udev_monitor_enable_receiving(sd->udev_mon);
         }
     }
 
-    apply_config(conn, root, scr);
+    apply_config(conn, sd->root, sd->screen);
 
-    fprintf(stdout, "isde-displayd: watching for display changes\n");
+    fprintf(stdout, "isde-settingsd: watching for display changes\n");
+    return 0;
+}
 
-    int xcb_fd = xcb_get_file_descriptor(conn);
-    int no_outputs = 0;
+void display_cleanup(Settingsd *sd)
+{
+    if (sd->udev_mon) udev_monitor_unref(sd->udev_mon);
+    if (sd->udev) udev_unref(sd->udev);
+    sd->udev_mon = NULL;
+    sd->udev = NULL;
+}
 
-    while (!quit_flag) {
-        struct pollfd pfds[4];
-        int nfds = 0;
-        pfds[nfds++] = (struct pollfd){ .fd = xcb_fd, .events = POLLIN };
-        if (dbus_fd >= 0)
-            pfds[nfds++] = (struct pollfd){ .fd = dbus_fd, .events = POLLIN };
-        if (udev_fd >= 0)
-            pfds[nfds++] = (struct pollfd){ .fd = udev_fd, .events = POLLIN };
+int display_udev_fd(Settingsd *sd)
+{
+    return sd->udev_mon ? udev_monitor_get_fd(sd->udev_mon) : -1;
+}
 
-        int timeout = no_outputs ? 1000 : -1;
-        poll(pfds, nfds, timeout);
+void display_reload(Settingsd *sd)
+{
+    if (!sd->randr_ok) return;
+    fprintf(stdout, "isde-settingsd: display settings changed, applying\n");
+    apply_config(sd->conn, sd->root, sd->screen);
+}
 
-        if (dbus)
-            isde_dbus_dispatch(dbus);
+int display_is_randr_event(Settingsd *sd, xcb_generic_event_t *ev)
+{
+    if (!sd->randr_ok) return 0;
+    uint8_t type = ev->response_type & ~0x80;
+    return type == sd->randr_event_base + XCB_RANDR_SCREEN_CHANGE_NOTIFY ||
+           type == sd->randr_event_base + XCB_RANDR_NOTIFY;
+}
 
-        if (reload_flag) {
-            reload_flag = 0;
-            fprintf(stdout, "isde-displayd: SIGHUP, reloading config\n");
-            apply_config(conn, root, scr);
+int display_udev_pending(Settingsd *sd)
+{
+    int got_hotplug = 0;
+    if (sd->udev_mon) {
+        struct udev_device *dev;
+        while ((dev = udev_monitor_receive_device(sd->udev_mon))) {
+            got_hotplug = 1;
+            udev_device_unref(dev);
         }
+    }
+    return got_hotplug;
+}
 
-        if (dbus_reload_flag) {
-            dbus_reload_flag = 0;
-            fprintf(stdout, "isde-displayd: settings changed, applying\n");
-            apply_config(conn, root, scr);
+void display_hotplug(Settingsd *sd, int got_randr, int got_hotplug)
+{
+    xcb_connection_t *conn = sd->conn;
+    xcb_generic_event_t *ev;
+
+    fprintf(stdout, "isde-settingsd: hotplug event "
+            "(randr=%d udev=%d)\n", got_randr, got_hotplug);
+
+    disable_disconnected(conn, sd->root);
+
+    fprintf(stdout, "isde-settingsd: waiting 200ms for "
+            "hardware settle\n");
+    usleep(200000);
+
+    int drained_xcb = 0, drained_udev = 0;
+    while ((ev = xcb_poll_for_event(conn))) {
+        if (!display_is_randr_event(sd, ev)) {
+            xsettings_handle_event(sd->xsettings, ev);
         }
-
-        int got_hotplug = 0;
-        if (udev_mon) {
-            struct udev_device *dev;
-            while ((dev = udev_monitor_receive_device(udev_mon))) {
-                got_hotplug = 1;
-                udev_device_unref(dev);
-            }
+        drained_xcb++;
+        free(ev);
+    }
+    if (sd->udev_mon) {
+        struct udev_device *dev;
+        while ((dev = udev_monitor_receive_device(sd->udev_mon))) {
+            drained_udev++;
+            udev_device_unref(dev);
         }
+    }
+    if (drained_xcb || drained_udev) {
+        fprintf(stdout, "isde-settingsd: drained %d xcb + "
+                "%d udev events during settle\n",
+                drained_xcb, drained_udev);
+    }
 
-        int got_randr = 0;
-        xcb_generic_event_t *ev;
-        while ((ev = xcb_poll_for_event(conn))) {
-            uint8_t type = ev->response_type & ~0x80;
-            if (type == randr_event_base + XCB_RANDR_SCREEN_CHANGE_NOTIFY ||
-                type == randr_event_base + XCB_RANDR_NOTIFY)
-                got_randr = 1;
-            free(ev);
+    sd->no_outputs = !apply_config(conn, sd->root, sd->screen);
+    if (sd->no_outputs) {
+        fprintf(stdout, "isde-settingsd: no outputs configured, "
+                "will poll every 1s\n");
+    }
+    xcb_dpms_force_level(conn, XCB_DPMS_DPMS_MODE_ON);
+    xcb_force_screen_saver(conn, XCB_SCREEN_SAVER_RESET);
+    xcb_flush(conn);
+    fprintf(stdout, "isde-settingsd: hotplug handling complete\n");
+}
+
+void display_probe(Settingsd *sd)
+{
+    xcb_connection_t *conn = sd->conn;
+
+    xcb_randr_get_screen_resources_reply_t *probe =
+        xcb_randr_get_screen_resources_reply(conn,
+            xcb_randr_get_screen_resources(conn, sd->root), NULL);
+    if (!probe) return;
+
+    xcb_timestamp_t ts = probe->config_timestamp;
+    xcb_randr_output_t *pouts =
+        xcb_randr_get_screen_resources_outputs(probe);
+    int npouts =
+        xcb_randr_get_screen_resources_outputs_length(probe);
+    int found = 0;
+    for (int j = 0; j < npouts; j++) {
+        xcb_randr_get_output_info_reply_t *oi =
+            xcb_randr_get_output_info_reply(conn,
+                xcb_randr_get_output_info(conn, pouts[j],
+                                          ts), NULL);
+        if (oi) {
+            if (oi->connection == XCB_RANDR_CONNECTION_CONNECTED)
+                found = 1;
+            free(oi);
         }
+        if (found) break;
+    }
+    free(probe);
 
-        if (xcb_connection_has_error(conn)) {
-            fprintf(stdout, "isde-displayd: X connection lost\n");
-            break;
-        }
-
-        if (got_randr || got_hotplug) {
-            fprintf(stdout, "isde-displayd: hotplug event "
-                    "(randr=%d udev=%d)\n", got_randr, got_hotplug);
-
-            disable_disconnected(conn, root);
-
-            fprintf(stdout, "isde-displayd: waiting 200ms for "
-                    "hardware settle\n");
-            usleep(200000);
-
-            int drained_xcb = 0, drained_udev = 0;
-            while ((ev = xcb_poll_for_event(conn))) {
-                drained_xcb++;
-                free(ev);
-            }
-            if (udev_mon) {
-                struct udev_device *dev;
-                while ((dev = udev_monitor_receive_device(udev_mon))) {
-                    drained_udev++;
-                    udev_device_unref(dev);
-                }
-            }
-            if (drained_xcb || drained_udev) {
-                fprintf(stdout, "isde-displayd: drained %d xcb + "
-                        "%d udev events during settle\n",
-                        drained_xcb, drained_udev);
-            }
-
-            no_outputs = !apply_config(conn, root, scr);
-            if (no_outputs) {
-                fprintf(stdout, "isde-displayd: no outputs configured, "
-                        "will poll every 1s\n");
-            }
+    if (found) {
+        fprintf(stdout, "isde-settingsd: output detected "
+                "on poll probe, configuring\n");
+        sd->no_outputs = !apply_config(conn, sd->root, sd->screen);
+        if (!sd->no_outputs) {
             xcb_dpms_force_level(conn, XCB_DPMS_DPMS_MODE_ON);
             xcb_force_screen_saver(conn, XCB_SCREEN_SAVER_RESET);
             xcb_flush(conn);
-            fprintf(stdout, "isde-displayd: hotplug handling complete\n");
-        }
-
-        if (no_outputs && !got_randr && !got_hotplug) {
-            xcb_randr_get_screen_resources_reply_t *probe =
-                xcb_randr_get_screen_resources_reply(conn,
-                    xcb_randr_get_screen_resources(conn, root), NULL);
-            if (probe) {
-                xcb_timestamp_t ts = probe->config_timestamp;
-                xcb_randr_output_t *pouts =
-                    xcb_randr_get_screen_resources_outputs(probe);
-                int npouts =
-                    xcb_randr_get_screen_resources_outputs_length(probe);
-                int found = 0;
-                for (int j = 0; j < npouts; j++) {
-                    xcb_randr_get_output_info_reply_t *oi =
-                        xcb_randr_get_output_info_reply(conn,
-                            xcb_randr_get_output_info(conn, pouts[j],
-                                                      ts), NULL);
-                    if (oi) {
-                        if (oi->connection == XCB_RANDR_CONNECTION_CONNECTED)
-                            found = 1;
-                        free(oi);
-                    }
-                    if (found) break;
-                }
-                free(probe);
-
-                if (found) {
-                    fprintf(stdout, "isde-displayd: output detected "
-                            "on poll probe, configuring\n");
-                    no_outputs = !apply_config(conn, root, scr);
-                    if (!no_outputs) {
-                        xcb_dpms_force_level(conn, XCB_DPMS_DPMS_MODE_ON);
-                        xcb_force_screen_saver(conn, XCB_SCREEN_SAVER_RESET);
-                        xcb_flush(conn);
-                    }
-                }
-            }
         }
     }
-
-    if (udev_mon) udev_monitor_unref(udev_mon);
-    if (udev) udev_unref(udev);
-    isde_dbus_free(dbus);
-    xcb_disconnect(conn);
-    return 0;
 }
