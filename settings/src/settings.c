@@ -378,6 +378,7 @@ int settings_init(Settings *s, int *argc, char **argv)
     register_panel(s, &panel_fonts, NULL);
     register_panel(s, &panel_terminal, NULL);
     register_panel(s, &panel_display, NULL);
+    register_panel(s, &panel_lock, NULL);
     register_panel(s, &panel_desktops, NULL);
     register_panel(s, &panel_dm, NULL);
     register_panel(s, &panel_power, NULL);
@@ -430,6 +431,7 @@ int settings_init(Settings *s, int *argc, char **argv)
         panel_display_set_dbus(s->dbus);
         panel_desktops_set_dbus(s->dbus);
         panel_power_set_dbus(s->dbus);
+        panel_lock_set_dbus(s->dbus);
     }
 
     IswRealizeWidget(s->toplevel);

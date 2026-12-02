@@ -52,12 +52,15 @@ typedef struct Settingsd {
     struct udev_monitor *udev_mon;
     int               no_outputs;
 
-    /* Power settings (cached from [power] / [session] config) */
+    /* Power settings (cached from [power] config) */
     int               screen_off_sec;   /* DPMS/screen-saver timeout to restore */
     int               idle_suspend_sec;
-    int               idle_lock_sec;
     LidAction         lid_action;
     long long         idle_deadline_ms; /* CLOCK_MONOTONIC ms, 0 = disarmed */
+
+    /* Screen lock settings (cached from [lock] config) */
+    int               idle_lock_sec;
+    long long         lock_deadline_ms; /* CLOCK_MONOTONIC ms, 0 = disarmed */
 
     /* Screensaver inhibit (org.freedesktop.ScreenSaver) */
     uint32_t          inhibit_cookies[32];
@@ -73,6 +76,8 @@ typedef struct Settingsd {
 
 /* ---------- main.c ---------- */
 long long settingsd_now_ms(void);
+/* Call a method on org.isde.DisplayManager (system bus), fire-and-forget. */
+void settingsd_dm_call(const char *method);
 
 /* ---------- theme.c ---------- */
 /* Reload the theme and publish RESOURCE_MANAGER and XSETTINGS.
@@ -99,6 +104,10 @@ void power_init(Settingsd *sd);
 void power_cleanup(Settingsd *sd);
 void power_apply(Settingsd *sd);
 void power_idle_fire(Settingsd *sd);
+
+/* ---------- lock.c ---------- */
+void lock_apply(Settingsd *sd);
+void lock_idle_fire(Settingsd *sd);
 
 /* ---------- background.c ---------- */
 void background_apply(Settingsd *sd);

@@ -80,6 +80,7 @@ extern const IsdeSettingsPanel panel_fonts;
 extern const IsdeSettingsPanel panel_dm;
 extern const IsdeSettingsPanel panel_terminal;
 extern const IsdeSettingsPanel panel_power;
+extern const IsdeSettingsPanel panel_lock;
 extern const IsdeSettingsPanel panel_bluetooth;
 
 void panel_appearance_set_dbus(IsdeDBus *bus);
@@ -88,5 +89,6 @@ void panel_desktops_set_dbus(IsdeDBus *bus);
 void panel_fonts_set_dbus(IsdeDBus *bus);
 void panel_terminal_set_dbus(IsdeDBus *bus);
 void panel_power_set_dbus(IsdeDBus *bus);
+void panel_lock_set_dbus(IsdeDBus *bus);
 
 #endif /* ISDE_SETTINGS_H */

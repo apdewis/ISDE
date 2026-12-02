@@ -6,7 +6,6 @@ panel = "isde-panel"
 file_manager = "isde-fm"
 settings_daemon = "isde-settingsd"
 terminal = "isde-term"
-lock_timeout = 300
 
 [input]
 double_click_ms = 400
@@ -38,6 +37,9 @@ screen_off_sec = 600
 idle_suspend_sec = 0
 lid_action = "suspend"
 profile = "balanced"
+
+[lock]
+idle_lock_sec = 300
 
 [wm.desktops]
 rows = 1

@@ -5,6 +5,7 @@ add_executable(isde-settingsd
     src/input.c
     src/display.c
     src/power.c
+    src/lock.c
     src/background.c
     ${CMAKE_SOURCE_DIR}/platform/common/dbus.c
     ${CMAKE_SOURCE_DIR}/platform/common/isde-config.c

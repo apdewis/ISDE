@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 /*
  * power.c — DPMS/screen-saver timeouts, org.freedesktop.ScreenSaver inhibit,
- * idle lock/suspend, and lid-close action
+ * idle suspend, and lid-close action
  */
 #include "settingsd.h"
 
@@ -16,34 +16,6 @@
 #define SCREENSAVER_DBUS_IFACE "org.freedesktop.ScreenSaver"
 #define SCREENSAVER_DBUS_PATH  "/org/freedesktop/ScreenSaver"
 #define SCREENSAVER_DBUS_NAME  "org.freedesktop.ScreenSaver"
-
-/* ---------- DM D-Bus helper ---------- */
-
-static void dm_dbus_call(const char *method)
-{
-    DBusError err;
-    dbus_error_init(&err);
-    DBusConnection *conn = dbus_bus_get(DBUS_BUS_SYSTEM, &err);
-    if (!conn) {
-        fprintf(stderr, "isde-settingsd: D-Bus: %s\n",
-                err.message ? err.message : "cannot connect");
-        dbus_error_free(&err);
-        return;
-    }
-
-    DBusMessage *msg = dbus_message_new_method_call(
-        "org.isde.DisplayManager",
-        "/org/isde/DisplayManager",
-        "org.isde.DisplayManager",
-        method);
-    if (msg) {
-        dbus_connection_send(conn, msg, NULL);
-        dbus_connection_flush(conn);
-        dbus_message_unref(msg);
-    }
-    dbus_connection_unref(conn);
-    dbus_error_free(&err);
-}
 
 /* ---------- apply power settings from config ---------- */
 
@@ -84,9 +56,6 @@ void power_apply(Settingsd *sd)
 
     IsdeConfigTable *root = isde_config_root(cfg);
 
-    IsdeConfigTable *sess = isde_config_table(root, "session");
-    sd->idle_lock_sec = (int)isde_config_int(sess, "lock_timeout", 0);
-
     IsdeConfigTable *power = isde_config_table(root, "power");
     if (power) {
         sd->screen_off_sec = (int)isde_config_int(power, "screen_off_sec", 600);
@@ -103,8 +72,8 @@ void power_apply(Settingsd *sd)
         xcb_flush(sd->conn);
     }
 
-    /* Idle timer (polls every 10s) — lock and/or suspend */
-    if (sd->idle_lock_sec > 0 || sd->idle_suspend_sec > 0) {
+    /* Idle suspend timer (polls every 10s) */
+    if (sd->idle_suspend_sec > 0) {
         if (sd->idle_deadline_ms == 0) {
             sd->idle_deadline_ms = settingsd_now_ms() + 10000;
         }
@@ -113,11 +82,11 @@ void power_apply(Settingsd *sd)
     }
 
     fprintf(stderr, "isde-settingsd: power: screen_off=%d idle_suspend=%d "
-            "idle_lock=%d lid_action=%d\n", sd->screen_off_sec,
-            sd->idle_suspend_sec, sd->idle_lock_sec, (int)sd->lid_action);
+            "lid_action=%d\n", sd->screen_off_sec,
+            sd->idle_suspend_sec, (int)sd->lid_action);
 }
 
-/* ---------- idle lock/suspend timer ---------- */
+/* ---------- idle suspend timer ---------- */
 
 void power_idle_fire(Settingsd *sd)
 {
@@ -128,7 +97,7 @@ void power_idle_fire(Settingsd *sd)
         return;
     }
 
-    if (sd->idle_lock_sec > 0 || sd->idle_suspend_sec > 0) {
+    if (sd->idle_suspend_sec > 0) {
         xcb_screensaver_query_info_cookie_t cookie =
             xcb_screensaver_query_info(conn, sd->root);
         xcb_screensaver_query_info_reply_t *reply =
@@ -136,13 +105,10 @@ void power_idle_fire(Settingsd *sd)
         if (reply) {
             int idle_sec = reply->ms_since_user_input / 1000;
             free(reply);
-            if (sd->idle_lock_sec > 0 && idle_sec >= sd->idle_lock_sec) {
-                dm_dbus_call("Lock");
-            }
-            if (sd->idle_suspend_sec > 0 && idle_sec >= sd->idle_suspend_sec) {
+            if (idle_sec >= sd->idle_suspend_sec) {
                 fprintf(stderr, "isde-settingsd: idle %ds >= %ds, suspending\n",
                         idle_sec, sd->idle_suspend_sec);
-                dm_dbus_call("Suspend");
+                settingsd_dm_call("Suspend");
             }
         }
     }
@@ -337,13 +303,13 @@ system_bus_filter(DBusConnection *conn, DBusMessage *msg, void *user_data)
                     (int)sd->lid_action);
             switch (sd->lid_action) {
             case LID_ACTION_SUSPEND:
-                dm_dbus_call("Suspend");
+                settingsd_dm_call("Suspend");
                 break;
             case LID_ACTION_HIBERNATE:
-                dm_dbus_call("Suspend");
+                settingsd_dm_call("Suspend");
                 break;
             case LID_ACTION_LOCK:
-                dm_dbus_call("Lock");
+                settingsd_dm_call("Lock");
                 break;
             case LID_ACTION_NOTHING:
                 break;

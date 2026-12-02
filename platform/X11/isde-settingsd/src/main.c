@@ -7,7 +7,8 @@
  *   theme.c      RESOURCE_MANAGER (theme, fonts, cursor, Xft.dpi) + XSETTINGS
  *   input.c      pointer acceleration, keyboard repeat
  *   display.c    RandR output configuration, udev/RandR hotplug
- *   power.c      DPMS, ScreenSaver inhibit, idle lock/suspend, lid action
+ *   power.c      DPMS, ScreenSaver inhibit, idle suspend, lid action
+ *   lock.c       idle screen lock
  *   background.c desktop background
  *
  * Reload triggers: org.isde.Settings.SettingsChanged (by section) and SIGHUP
@@ -29,7 +30,8 @@ enum {
     RELOAD_DISPLAY    = 1 << 2,
     RELOAD_POWER      = 1 << 3,
     RELOAD_BACKGROUND = 1 << 4,
-    RELOAD_ALL        = 0x1F
+    RELOAD_LOCK       = 1 << 5,
+    RELOAD_ALL        = 0x3F
 };
 
 static volatile sig_atomic_t reload_flag;
@@ -44,6 +46,32 @@ long long settingsd_now_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+void settingsd_dm_call(const char *method)
+{
+    DBusError err;
+    dbus_error_init(&err);
+    DBusConnection *conn = dbus_bus_get(DBUS_BUS_SYSTEM, &err);
+    if (!conn) {
+        fprintf(stderr, "isde-settingsd: D-Bus: %s\n",
+                err.message ? err.message : "cannot connect");
+        dbus_error_free(&err);
+        return;
+    }
+
+    DBusMessage *msg = dbus_message_new_method_call(
+        "org.isde.DisplayManager",
+        "/org/isde/DisplayManager",
+        "org.isde.DisplayManager",
+        method);
+    if (msg) {
+        dbus_connection_send(conn, msg, NULL);
+        dbus_connection_flush(conn);
+        dbus_message_unref(msg);
+    }
+    dbus_connection_unref(conn);
+    dbus_error_free(&err);
 }
 
 static void on_settings_changed(const char *section, const char *key,
@@ -64,6 +92,8 @@ static void on_settings_changed(const char *section, const char *key,
         pending_reload |= RELOAD_POWER;
     } else if (strcmp(section, "desktop.background") == 0) {
         pending_reload |= RELOAD_BACKGROUND;
+    } else if (strcmp(section, "lock") == 0) {
+        pending_reload |= RELOAD_LOCK;
     }
 }
 
@@ -101,6 +131,9 @@ static void process_reloads(Settingsd *sd)
     }
     if (r & RELOAD_BACKGROUND) {
         background_apply(sd);
+    }
+    if (r & RELOAD_LOCK) {
+        lock_apply(sd);
     }
 }
 
@@ -173,6 +206,7 @@ int main(int argc, char *argv[])
 
     display_init(&sd);
     power_init(&sd);
+    lock_apply(&sd);
     background_apply(&sd);
 
     int xcb_fd  = xcb_get_file_descriptor(sd.conn);
@@ -194,12 +228,18 @@ int main(int argc, char *argv[])
         if (udev_fd >= 0)
             pfds[nfds++] = (struct pollfd){ .fd = udev_fd, .events = POLLIN };
 
-        /* Timeout from the idle timer and the no-outputs probe.  libdbus may
-         * hold buffered messages that won't re-trigger fd readability, so
-         * poll with no wait when a bus still has data to dispatch. */
+        /* Timeout from the idle suspend/lock timers and the no-outputs probe.
+         * libdbus may hold buffered messages that won't re-trigger fd
+         * readability, so poll with no wait when a bus still has data to
+         * dispatch. */
         int timeout = sd.no_outputs ? 1000 : -1;
         if (sd.idle_deadline_ms > 0) {
             long long left = sd.idle_deadline_ms - settingsd_now_ms();
+            if (left < 0) left = 0;
+            if (timeout < 0 || left < timeout) timeout = (int)left;
+        }
+        if (sd.lock_deadline_ms > 0) {
+            long long left = sd.lock_deadline_ms - settingsd_now_ms();
             if (left < 0) left = 0;
             if (timeout < 0 || left < timeout) timeout = (int)left;
         }
@@ -252,6 +292,10 @@ int main(int argc, char *argv[])
         if (sd.idle_deadline_ms > 0 &&
             settingsd_now_ms() >= sd.idle_deadline_ms) {
             power_idle_fire(&sd);
+        }
+        if (sd.lock_deadline_ms > 0 &&
+            settingsd_now_ms() >= sd.lock_deadline_ms) {
+            lock_idle_fire(&sd);
         }
     }
 
