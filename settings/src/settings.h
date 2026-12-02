@@ -80,6 +80,7 @@ extern const IsdeSettingsPanel panel_fonts;
 extern const IsdeSettingsPanel panel_dm;
 extern const IsdeSettingsPanel panel_terminal;
 extern const IsdeSettingsPanel panel_power;
+extern const IsdeSettingsPanel panel_bluetooth;
 
 void panel_appearance_set_dbus(IsdeDBus *bus);
 void panel_display_set_dbus(IsdeDBus *bus);

@@ -381,6 +381,7 @@ int settings_init(Settings *s, int *argc, char **argv)
     register_panel(s, &panel_desktops, NULL);
     register_panel(s, &panel_dm, NULL);
     register_panel(s, &panel_power, NULL);
+    register_panel(s, &panel_bluetooth, NULL);
     load_plugins(s);
 
     /* Build icon label and path arrays for IconView */

@@ -10,6 +10,7 @@ add_executable(isde-settings-x11
     src/panel-terminal.c
     src/panel-dm.c
     src/panel-power.c
+    src/panel-bluetooth.c
     ${CMAKE_SOURCE_DIR}/platform/X11/common/ewmh.c
     ${CMAKE_SOURCE_DIR}/platform/X11/common/randr.c
     ${CMAKE_SOURCE_DIR}/platform/X11/common/dpms.c
