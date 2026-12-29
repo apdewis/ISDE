@@ -847,7 +847,6 @@ static void input_cb(Widget w, IswPointer cd, IswPointer call)
 
 /* ---------- OSC (Operating System Command) ---------- */
 
-#ifdef HAVE_TSM_OSC_CB
 static Widget find_shell_ancestor(Widget w)
 {
     while (w && !IswIsShell(w))
@@ -855,6 +854,7 @@ static Widget find_shell_ancestor(Widget w)
     return w;
 }
 
+#ifdef HAVE_TSM_OSC_CB
 static void osc_cb(struct tsm_vte *vte, const char *u8, size_t len, void *data)
 {
     (void)vte;
