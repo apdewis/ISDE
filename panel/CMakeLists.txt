@@ -10,7 +10,6 @@ add_executable(isde-panel-x11
     src/tray-net-agent.c
     src/tray-net-menu.c
     src/tray-audio.c
-    src/tray-audio-pipewire.c
     src/tray-audio-popup.c
     src/tray-audio-state.c
     src/tray-battery.c
@@ -42,6 +41,14 @@ add_executable(isde-panel-x11
     ${CMAKE_SOURCE_DIR}/platform/common/isde-xdg.c
 )
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(isde-panel-x11 PRIVATE src/tray-audio-pipewire.c)
+    target_compile_definitions(isde-panel-x11 PRIVATE ISDE_HAVE_PIPEWIRE)
+    target_link_libraries(isde-panel-x11 ISDE::PIPEWIRE)
+else()
+    target_sources(isde-panel-x11 PRIVATE src/tray-audio-freebsd.c)
+endif()
+
 target_include_directories(isde-panel-x11 PRIVATE
     ${CMAKE_SOURCE_DIR}/platform/common
     ${CMAKE_SOURCE_DIR}/platform/X11/common
@@ -61,7 +68,6 @@ target_link_libraries(isde-panel-x11
     ISDE::XCB_CURSOR
     ISDE::DBUS
     ISDE::XCB_RANDR
-    ISDE::PIPEWIRE
     m
 )
 

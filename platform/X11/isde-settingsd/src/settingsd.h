@@ -11,8 +11,10 @@
 #include "dbus.h"
 #include "xsettings.h"
 
+#ifdef ISDE_HAVE_UDEV
 struct udev;
 struct udev_monitor;
+#endif
 
 /* Lid close action */
 typedef enum LidAction {
@@ -48,8 +50,10 @@ typedef struct Settingsd {
     /* Display (RandR + udev hotplug) */
     int               randr_ok;
     uint8_t           randr_event_base;
+#ifdef ISDE_HAVE_UDEV
     struct udev      *udev;
     struct udev_monitor *udev_mon;
+#endif
     int               no_outputs;
 
     /* Power settings (cached from [power] config) */

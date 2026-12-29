@@ -14,6 +14,7 @@
 #include <ISW/SmeBSB.h>
 #include <ISW/SmeLine.h>
 
+#ifdef ISDE_HAVE_PIPEWIRE
 #include <pipewire/pipewire.h>
 #include <pipewire/extensions/metadata.h>
 #include <spa/param/props.h>
@@ -22,65 +23,84 @@
 #include <spa/pod/parser.h>
 #include <spa/pod/iter.h>
 #include <spa/param/param.h>
+#endif
 
 /* ---------- limits ---------- */
 
 #define MAX_SINKS    32
 #define MAX_SOURCES  32
 #define MAX_STREAMS  64
+#ifdef ISDE_HAVE_PIPEWIRE
 #define MAX_CHANNELS 16
 #define MAX_DEVICES  16
+#endif
 
 /* ---------- audio state ---------- */
 
+#ifdef ISDE_HAVE_PIPEWIRE
 typedef struct DeviceInfo {
     uint32_t         id;                    /* PipeWire device global ID */
     struct pw_proxy *proxy;
     struct spa_hook  listener;
     void            *ta;                    /* TrayAudio back-pointer */
 } DeviceInfo;
+#else
+typedef struct DeviceInfo DeviceInfo;
+#endif
 
 typedef struct SinkInfo {
     uint32_t    id;                         /* PipeWire node ID */
     char        name[256];                  /* node.description */
     char        node_name[256];             /* node.name (for metadata matching) */
+#ifdef ISDE_HAVE_PIPEWIRE
     float       channel_volumes[MAX_CHANNELS];
     int         n_channels;
+#endif
     float       volume;                     /* 0.0-1.0 average */
     int         muted;
     int         is_default;
+#ifdef ISDE_HAVE_PIPEWIRE
     uint32_t    device_id;                  /* PW device global ID (from device.id prop) */
     int         card_profile_device;        /* device-internal index (from card.profile.device) */
     int         route_index;                /* active route index for this sink */
     struct pw_proxy *proxy;
     struct spa_hook  listener;
+#endif
 } SinkInfo;
 
 typedef struct SourceInfo {
     uint32_t    id;
     char        name[256];
     char        node_name[256];
+#ifdef ISDE_HAVE_PIPEWIRE
     float       channel_volumes[MAX_CHANNELS];
     int         n_channels;
+#endif
     float       volume;
     int         muted;
     int         is_default;
+#ifdef ISDE_HAVE_PIPEWIRE
     uint32_t    device_id;
     int         card_profile_device;
     int         route_index;
     struct pw_proxy *proxy;
     struct spa_hook  listener;
+#endif
 } SourceInfo;
 
 typedef struct StreamInfo {
     uint32_t    id;                         /* PipeWire node ID */
     char        name[256];                  /* application.name */
+#ifdef ISDE_HAVE_PIPEWIRE
     float       channel_volumes[MAX_CHANNELS];
     int         n_channels;
+#endif
     float       volume;                     /* 0.0-1.0 average */
     int         muted;
+#ifdef ISDE_HAVE_PIPEWIRE
     struct pw_proxy *proxy;
     struct spa_hook  listener;
+#endif
 } StreamInfo;
 
 /* ---------- tray module state ---------- */
@@ -106,19 +126,24 @@ typedef struct TrayAudio {
     /* Audio state */
     SinkInfo             sinks[MAX_SINKS];
     int                  nsinks;
+#ifdef ISDE_HAVE_PIPEWIRE
     uint32_t             default_sink_id;
+#endif
 
     SourceInfo           sources[MAX_SOURCES];
     int                  nsources;
+#ifdef ISDE_HAVE_PIPEWIRE
     uint32_t             default_source_id;
+#endif
 
     StreamInfo           streams[MAX_STREAMS];
     int                  nstreams;
 
+    /* PipeWire */
+#ifdef ISDE_HAVE_PIPEWIRE
     DeviceInfo           devices[MAX_DEVICES];
     int                  ndevices;
 
-    /* PipeWire */
     struct pw_main_loop *pw_main_loop;
     struct pw_loop      *pw_loop;       /* from pw_main_loop_get_loop */
     struct pw_context   *pw_context;
@@ -130,6 +155,7 @@ typedef struct TrayAudio {
     /* Metadata proxy for default sink tracking */
     struct pw_proxy     *metadata;
     struct spa_hook      metadata_listener;
+#endif
 
     /* Small font for popup widgets */
     IswFontStruct       *small_font;

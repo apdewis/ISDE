@@ -36,7 +36,11 @@ target_link_libraries(isde-settingsd
     ISDE::CAIRO_XCB
     ISDE::FONTCONFIG
     ISDE::DBUS
-    ISDE::UDEV
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(isde-settingsd PRIVATE ISDE_HAVE_UDEV)
+    target_link_libraries(isde-settingsd ISDE::UDEV)
+endif()
 
 install(TARGETS isde-settingsd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

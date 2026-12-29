@@ -26,7 +26,9 @@
 #include <xcb/xcb.h>
 #include <xcb/randr.h>
 #include <xcb/dpms.h>
+#ifdef ISDE_HAVE_UDEV
 #include <libudev.h>
+#endif
 
 #include "isde-config.h"
 #include "isde-xdg.h"
@@ -938,6 +940,7 @@ int display_init(Settingsd *sd)
         XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE);
     xcb_flush(conn);
 
+#ifdef ISDE_HAVE_UDEV
     sd->udev = udev_new();
     if (sd->udev) {
         sd->udev_mon = udev_monitor_new_from_netlink(sd->udev, "udev");
@@ -947,6 +950,7 @@ int display_init(Settingsd *sd)
             udev_monitor_enable_receiving(sd->udev_mon);
         }
     }
+#endif
 
     apply_config(conn, sd->root, sd->screen);
 
@@ -956,15 +960,24 @@ int display_init(Settingsd *sd)
 
 void display_cleanup(Settingsd *sd)
 {
+#ifdef ISDE_HAVE_UDEV
     if (sd->udev_mon) udev_monitor_unref(sd->udev_mon);
     if (sd->udev) udev_unref(sd->udev);
     sd->udev_mon = NULL;
     sd->udev = NULL;
+#else
+    (void)sd;
+#endif
 }
 
 int display_udev_fd(Settingsd *sd)
 {
+#ifdef ISDE_HAVE_UDEV
     return sd->udev_mon ? udev_monitor_get_fd(sd->udev_mon) : -1;
+#else
+    (void)sd;
+    return -1;
+#endif
 }
 
 void display_reload(Settingsd *sd)
@@ -984,6 +997,7 @@ int display_is_randr_event(Settingsd *sd, xcb_generic_event_t *ev)
 
 int display_udev_pending(Settingsd *sd)
 {
+#ifdef ISDE_HAVE_UDEV
     int got_hotplug = 0;
     if (sd->udev_mon) {
         struct udev_device *dev;
@@ -993,6 +1007,10 @@ int display_udev_pending(Settingsd *sd)
         }
     }
     return got_hotplug;
+#else
+    (void)sd;
+    return 0;
+#endif
 }
 
 void display_hotplug(Settingsd *sd, int got_randr, int got_hotplug)
@@ -1017,6 +1035,7 @@ void display_hotplug(Settingsd *sd, int got_randr, int got_hotplug)
         drained_xcb++;
         free(ev);
     }
+#ifdef ISDE_HAVE_UDEV
     if (sd->udev_mon) {
         struct udev_device *dev;
         while ((dev = udev_monitor_receive_device(sd->udev_mon))) {
@@ -1024,6 +1043,7 @@ void display_hotplug(Settingsd *sd, int got_randr, int got_hotplug)
             udev_device_unref(dev);
         }
     }
+#endif
     if (drained_xcb || drained_udev) {
         fprintf(stdout, "isde-settingsd: drained %d xcb + "
                 "%d udev events during settle\n",
