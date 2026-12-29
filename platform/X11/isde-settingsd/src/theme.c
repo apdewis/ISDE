@@ -20,6 +20,8 @@ static int configured_dpi(IsdeConfigTable *root)
 {
     IsdeConfigTable *disp = isde_config_table(root, "display");
     int scale = (int)isde_config_int(disp, "scale_percent", 0);
+    fprintf(stderr, "isde-settingsd: configured display scale_percent=%d\n",
+            scale);
     return scale > 0 ? (96 * scale + 50) / 100 : 0;
 }
 
@@ -115,6 +117,8 @@ int theme_publish(Settingsd *sd)
 
     char errbuf[256];
     IsdeConfig *cfg = isde_config_load_xdg("isde.toml", errbuf, sizeof(errbuf));
+    if (!cfg)
+        fprintf(stderr, "isde-settingsd: theme config load failed: %s\n", errbuf);
     IsdeConfigTable *root = cfg ? isde_config_root(cfg) : NULL;
     int dpi = configured_dpi(root);
 

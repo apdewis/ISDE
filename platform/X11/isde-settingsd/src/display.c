@@ -95,11 +95,28 @@ static char *build_profile_key(xcb_connection_t *conn, xcb_window_t root)
     }
     free(res);
 
+    /* Some FreeBSD Xorg drivers expose connected outputs but do not expose
+     * EDID.  Match the settings panel's fallback so display profiles still
+     * load and save on those systems. */
     if (nhashes == 0) {
         fprintf(stdout, "isde-settingsd: build_profile_key: "
-                "no EDID hashes, returning NULL\n");
-        free(hashes);
-        return NULL;
+                "no EDID hashes, falling back to output names\n");
+        for (int i = 0; i < nouts; i++) {
+            xcb_randr_get_output_info_reply_t *oi =
+                xcb_randr_get_output_info_reply(conn,
+                    xcb_randr_get_output_info(conn, outs[i], cfg_ts), NULL);
+            if (!oi) continue;
+            if (oi->connection == XCB_RANDR_CONNECTION_CONNECTED) {
+                int namelen = xcb_randr_get_output_info_name_length(oi);
+                hashes[nhashes++] = strndup(
+                    (char *)xcb_randr_get_output_info_name(oi), namelen);
+            }
+            free(oi);
+        }
+        if (nhashes == 0) {
+            free(hashes);
+            return NULL;
+        }
     }
 
     qsort(hashes, nhashes, sizeof(char *), hash_cmp);

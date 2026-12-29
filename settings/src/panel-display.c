@@ -145,9 +145,18 @@ static void update_profile_key(void)
         if (outputs[i].edid_hash)
             hashes[nhashes++] = outputs[i].edid_hash;
     }
+    /* Some FreeBSD Xorg drivers expose connected outputs but do not expose
+     * EDID.  Keep profiles usable by falling back to the stable RandR output
+     * names; settingsd uses the same fallback in its profile lookup. */
     if (nhashes == 0) {
-        free(hashes);
-        return;
+        for (int i = 0; i < noutputs; i++) {
+            if (outputs[i].name)
+                hashes[nhashes++] = strdup(outputs[i].name);
+        }
+        if (nhashes == 0) {
+            free(hashes);
+            return;
+        }
     }
 
     qsort(hashes, nhashes, sizeof(char *), hash_cmp);
@@ -389,13 +398,20 @@ static void load_output_configs(void)
 {
     char errbuf[256];
     IsdeConfig *cfg = isde_config_load_xdg("isde.toml", errbuf, sizeof(errbuf));
-    if (!cfg) return;
+    if (!cfg) {
+        fprintf(stderr, "isde-settings: display config load failed: %s\n",
+                errbuf);
+        return;
+    }
 
     IsdeConfigTable *root = isde_config_root(cfg);
     IsdeConfigTable *disp = isde_config_table(root, "display");
     int global_scale = 100;
     if (disp)
         global_scale = (int)isde_config_int(disp, "scale_percent", 100);
+
+    fprintf(stderr, "isde-settings: display config profile=%s global_scale=%d\n",
+            cur_profile_key ? cur_profile_key : "(null)", global_scale);
 
     IsdeConfigTable *outs_tbl = NULL;
     if (disp && cur_profile_key) {
@@ -405,6 +421,8 @@ static void load_output_configs(void)
         if (profile)
             outs_tbl = isde_config_table(profile, "outputs");
     }
+    fprintf(stderr, "isde-settings: display profile outputs=%s\n",
+            outs_tbl ? "found" : "missing");
 
     for (int i = 0; i < noutputs; i++) {
         OutputInfo *o = &outputs[i];
@@ -453,9 +471,15 @@ static void save_output_configs(void)
 {
     char *path = isde_xdg_config_path("isde.toml");
     if (!path || !cur_profile_key) {
+        fprintf(stderr, "isde-settings: display config not saved: path=%s profile=%s\n",
+                path ? path : "(null)",
+                cur_profile_key ? cur_profile_key : "(null)");
         free(path);
         return;
     }
+
+    fprintf(stderr, "isde-settings: saving display config path=%s profile=%s\n",
+            path, cur_profile_key);
 
     char profile_prefix[256];
     snprintf(profile_prefix, sizeof(profile_prefix),
@@ -505,7 +529,10 @@ static void save_output_configs(void)
             isde_config_write_int(path, section, "y", o->sel_y);
         }
 
-        isde_config_write_int(path, section, "scale_percent", o->sel_scale);
+        int scale_rc = isde_config_write_int(path, section, "scale_percent",
+                                             o->sel_scale);
+        fprintf(stderr, "isde-settings: saved %s scale_percent=%d rc=%d\n",
+                section, o->sel_scale, scale_rc);
         isde_config_write_bool(path, section, "primary", o->sel_primary);
 
         if (o->edid_hash)
@@ -515,8 +542,11 @@ static void save_output_configs(void)
     /* Global scale = primary output's scale */
     for (int i = 0; i < noutputs; i++) {
         if (outputs[i].sel_primary) {
-            isde_config_write_int(path, "display", "scale_percent",
-                                  outputs[i].sel_scale);
+            int global_rc = isde_config_write_int(path, "display",
+                                                  "scale_percent",
+                                                  outputs[i].sel_scale);
+            fprintf(stderr, "isde-settings: saved global scale_percent=%d rc=%d\n",
+                    outputs[i].sel_scale, global_rc);
             break;
         }
     }
