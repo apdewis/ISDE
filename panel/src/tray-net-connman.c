@@ -130,6 +130,16 @@ static ServiceInfo *find_service_by_path(TrayNet *tn, const char *path)
     return NULL;
 }
 
+static void refresh_model(TrayNet *tn)
+{
+    if (tn_connman_refresh(tn) != 0)
+        return;
+
+    tn->connman_available = 1;
+    tn_net_update_icon(tn);
+    tn_menu_rebuild(tn);
+}
+
 static TechInfo *find_tech_by_path(TrayNet *tn, const char *path)
 {
     for (int i = 0; i < tn->ntechs; i++) {
@@ -217,6 +227,10 @@ signal_filter(DBusConnection *conn, DBusMessage *msg, void *user_data)
                     tn_menu_rebuild(tn);
                 }
             }
+        } else {
+            /* A service can emit its first state transition before the
+             * preceding ServicesChanged refresh has populated our cache. */
+            refresh_model(tn);
         }
         return DBUS_HANDLER_RESULT_HANDLED;
     }
@@ -536,19 +550,29 @@ int tn_connman_refresh(TrayNet *tn)
 
 /* ---------- Service.Connect / Disconnect ---------- */
 
+typedef struct ServiceMethodContext {
+    TrayNet    *tn;
+    const char *action;
+} ServiceMethodContext;
+
 static void async_reply_cb(DBusPendingCall *pending, void *user_data)
 {
-    const char *action = (const char *)user_data;
+    ServiceMethodContext *ctx = (ServiceMethodContext *)user_data;
     DBusMessage *reply = dbus_pending_call_steal_reply(pending);
     if (reply) {
         if (dbus_message_get_type(reply) == DBUS_MESSAGE_TYPE_ERROR) {
             const char *err = dbus_message_get_error_name(reply);
             fprintf(stderr, "isde-panel: tray-net: %s failed: %s\n",
-                    action, err ? err : "unknown error");
+                    ctx->action, err ? err : "unknown error");
+        } else {
+            /* Do not rely exclusively on the service signal: ConnMan may
+             * deliver it before ServicesChanged has updated our cache. */
+            refresh_model(ctx->tn);
         }
         dbus_message_unref(reply);
     }
     dbus_pending_call_unref(pending);
+    free(ctx);
 }
 
 static int send_service_method(TrayNet *tn, const char *path,
@@ -569,9 +593,16 @@ static int send_service_method(TrayNet *tn, const char *path,
     }
     dbus_message_unref(msg);
 
-    if (pending)
-        dbus_pending_call_set_notify(pending, async_reply_cb,
-                                     (void *)method, NULL);
+    if (pending) {
+        ServiceMethodContext *ctx = calloc(1, sizeof(*ctx));
+        if (!ctx) {
+            dbus_pending_call_unref(pending);
+            return -1;
+        }
+        ctx->tn = tn;
+        ctx->action = method;
+        dbus_pending_call_set_notify(pending, async_reply_cb, ctx, NULL);
+    }
     return 0;
 }
 
